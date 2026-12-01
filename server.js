@@ -538,7 +538,7 @@ async function route(req,res){
   check(url.origin===origin&&url.pathname==='/sign/'+row.provider_id&&/^[A-Za-z0-9_-]{43}$/.test(token)&&hash(token)===row.token_hash,409,'기존 전자서명 링크가 일치하지 않습니다.');
   const shortUrl=origin+'/gs/'+token;
   check(Buffer.byteLength(shortUrl,'utf8')<=100,500,'서명 링크 길이 설정을 확인해 주세요.');
-  const {enabled,publicRecipient,reason}=guestAlimtalkPermission(env,to);
+  const {enabled,reason}=guestAlimtalkPermission(env,to);
   if(!sending&&!enabled)return json(res,200,{ok:true,dryRun:true,sendEnabled:false,maskedTo:phoneMask(to),contractId,reason});
   check(enabled,503,reason);
   const variables={'고객명':text(contract.customer,80),'업체명':company,
@@ -551,9 +551,7 @@ async function route(req,res){
   check(matching.variableMatch==='match',503,'서명 요청 알림톡 변수 구성이 승인된 템플릿과 일치하지 않습니다.');
   if(!sending)return json(res,200,{ok:true,dryRun:true,sendEnabled:true,maskedTo:phoneMask(to),contractId,templateReady:true});
   check(input.confirm===true,400,'요금이 발생할 수 있는 알림톡 발송에 동의해 주세요.');
-  // Every public message draws on the existing capped global daily budget (max 10).
-  // Apply an additional public-recipient IP budget to limit anonymous abuse.
-  if(publicRecipient)limit(req,'guest-alimtalk-public-ip:'+ip(req),3,86400000);
+  // Keep the original daily, device, recipient, and duplicate-send limits.
   limit(req,'guest-alimtalk-global',Math.min(10,Math.max(1,Number(env.ONEBIZ_GUEST_ALIMTALK_DAILY_LIMIT)||5)),86400000);
   limit(req,'guest-alimtalk-device-day:'+guestId,2,86400000);
   limit(req,'guest-alimtalk-recipient-day:'+hash(to),2,86400000);
