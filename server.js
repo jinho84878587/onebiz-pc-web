@@ -6,6 +6,7 @@ const provider=require('./lib/providers');
 const templateInspector=require('./lib/solapi-template-inspector');
 const websign=require('./lib/websign-bridge');
 const guestLocalSign=require('./lib/guest-local-sign');
+const {guestAlimtalkPermission}=require('./lib/guest-alimtalk-policy');
 const signShortLinks=require('./lib/sign-short-links');
 const contractOriginals=require('./lib/contract-originals');
 const paymentDocuments=require('./lib/payment-documents');
@@ -537,12 +538,7 @@ async function route(req,res){
   check(url.origin===origin&&url.pathname==='/sign/'+row.provider_id&&/^[A-Za-z0-9_-]{43}$/.test(token)&&hash(token)===row.token_hash,409,'기존 전자서명 링크가 일치하지 않습니다.');
   const shortUrl=origin+'/gs/'+token;
   check(Buffer.byteLength(shortUrl,'utf8')<=100,500,'서명 링크 길이 설정을 확인해 주세요.');
-  const allowed=new Set(String(env.ONEBIZ_GUEST_ALIMTALK_ALLOWED_TO||'').split(/[,;\s]+/).map(x=>x.replace(/[^0-9]/g,'')).filter(x=>/^010\d{8}$/.test(x)));
-  const flag=env.ONEBIZ_GUEST_ALIMTALK_ENABLED==='true'&&env.SOLAPI_GUEST_SEND_ENABLED==='true';
-  const permitted=allowed.has(to);
-  const enabled=flag&&permitted;
-  const reason=!flag?'비로그인 알림톡은 시험 발송 승인 전입니다. 일반 카카오톡 공유를 사용해 주세요.':
-   !permitted?'등록된 시험 수신번호만 알림톡 발송이 가능합니다. 일반 카카오톡 공유를 사용해 주세요.':'';
+  const {enabled,publicRecipient,reason}=guestAlimtalkPermission(env,to);
   if(!sending&&!enabled)return json(res,200,{ok:true,dryRun:true,sendEnabled:false,maskedTo:phoneMask(to),contractId,reason});
   check(enabled,503,reason);
   const variables={'고객명':text(contract.customer,80),'업체명':company,
@@ -555,6 +551,9 @@ async function route(req,res){
   check(matching.variableMatch==='match',503,'서명 요청 알림톡 변수 구성이 승인된 템플릿과 일치하지 않습니다.');
   if(!sending)return json(res,200,{ok:true,dryRun:true,sendEnabled:true,maskedTo:phoneMask(to),contractId,templateReady:true});
   check(input.confirm===true,400,'요금이 발생할 수 있는 알림톡 발송에 동의해 주세요.');
+  // Every public message draws on the existing capped global daily budget (max 10).
+  // Apply an additional public-recipient IP budget to limit anonymous abuse.
+  if(publicRecipient)limit(req,'guest-alimtalk-public-ip:'+ip(req),3,86400000);
   limit(req,'guest-alimtalk-global',Math.min(10,Math.max(1,Number(env.ONEBIZ_GUEST_ALIMTALK_DAILY_LIMIT)||5)),86400000);
   limit(req,'guest-alimtalk-device-day:'+guestId,2,86400000);
   limit(req,'guest-alimtalk-recipient-day:'+hash(to),2,86400000);
