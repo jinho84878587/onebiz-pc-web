@@ -17,7 +17,7 @@ async function render(){root.innerHTML=`<div class="shell"><aside class="sidebar
 const guestUsageMetrics=g=>{const counts=g?.counts||{};return [['비로그인 기기',g?.devices||0,'대'],['견적서',counts.quotes||0,'건'],['계약서',counts.contracts||0,'건'],['서명 완료',counts.signed||0,'건'],['고객 등록',counts.customers||0,'건'],['직원 등록',counts.employees||0,'건']].map(([label,value,unit])=>`<div class="list-item split"><span>${label}</span><strong>${value}${unit}</strong></div>`).join('');};
 const combinedUsageMetrics=d=>[['견적서','quotes'],['계약서','contracts'],['고객 등록','customers'],['직원 등록','employees']].map(([name,k])=>{const member=Number(d.counts?.[k]||0),guest=Number(d.guestUsage?.counts?.[k]||0);return `<div class="list-item split"><span>${name}<small style="display:block">회원 ${member}건 + 비로그인 ${guest}건</small></span><strong>${member+guest}건</strong></div>`;}).join('');
 const metric=(label,n,sub,id='')=>`<div class="metric"${id?` id="${id}"`:''}><span>${label}</span><strong>${n}</strong><small>${sub}</small></div>`;
-const totalUsersMetric=d=>{const members=Number(d.users)||0,guests=Number(d.guestUsage?.devices)||0;return metric('전체 이용 계정·기기',(members+guests)+'개',`기존 회원 ${members}명 + 최근 30일 비로그인 ${guests}대 (중복 가능)`,'totalUsersMetric');};
+const totalUsersMetric=d=>{const members=Number(d.users)||0,guests=Number(d.guestUsage?.devices)||0;return metric('전체 이용 계정·기기',(members+guests)+'개',`최근 30일 비로그인 기기 ${guests}대 포함 · 중복 가능`,'totalUsersMetric');};
 async function alimtalk(){
  const config=await api('alimtalk/templates');const labels={contractSign:'계약서 서명 요청',receivable:'미수금 지급 요청',dispatchRequest:'장비배차 접수',dispatchChange:'장비배차 변경',dispatchDone:'장비배차 완료',dispatchCancel:'장비배차 취소'};
  const templateChoices=[
