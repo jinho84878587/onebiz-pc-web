@@ -12,8 +12,8 @@ test('dashboard total combines enrolled members and production guest devices',()
  const result=html({users:70,guestUsage:{devices:4}});
  assert.match(result,/전체 이용 계정·기기/);
  assert.match(result,/74개/);
- assert.match(result,/기존 회원 70명/);
- assert.match(result,/비로그인 4대/);
+ assert.doesNotMatch(result,/기존 회원 70명/);
+ assert.match(result,/비로그인 기기 4대 포함/);
  assert.match(result,/중복 가능/);
 });
 test('dashboard excludes test devices and handles absent usage without NaN',()=>{
