@@ -5,7 +5,7 @@ const {createStore}=require('../lib/store');
 test('anonymous statement/receipt Alimtalk: opt-in, approved template, encrypted PDF, no member changes',async t=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'onebiz-guest-doc-'));
  const file=path.join(folder,'db.sqlite'),key='cd'.repeat(32),store=createStore(file,key),secret=crypto.randomBytes(32).toString('base64url');
- const origin='http://127.0.0.1:19878',sent=[];
+ const origin='http://127.0.0.1:19889',sent=[];
  const template=kind=>({templateId:kind.toUpperCase(),channelId:'approved_channel',
   content:kind==='receipt'?'#{고객명} #{업체명} #{결제금액}':'#{고객명} #{업체명} #{거래금액}',
   buttons:[{linkMo:'https://onebiz-pc-web.onrender.com/'+kind+'/#{문서토큰}'}]});
@@ -21,7 +21,7 @@ test('anonymous statement/receipt Alimtalk: opt-in, approved template, encrypted
  await new Promise(done=>mock.listen(0,'127.0.0.1',done));
  const port=mock.address().port,preload=path.join(folder,'mock.cjs');
  fs.writeFileSync(preload,"const old=global.fetch;global.fetch=(u,init)=>{const target=new URL(u);if(target.hostname==='api.solapi.com')return old('http://127.0.0.1:"+port+"'+target.pathname,init);if(target.hostname==='127.0.0.1')return old(u,init);throw Error('unapproved external network')};");
- const env={...process.env,APP_MODE:'test',PORT:'19878',PUBLIC_ORIGIN:origin,DATA_FILE:file,DATA_KEY_HEX:key,
+ const env={...process.env,APP_MODE:'test',PORT:'19889',PUBLIC_ORIGIN:origin,DATA_FILE:file,DATA_KEY_HEX:key,
   ONEBIZ_GUEST_ALIMTALK_ENABLED:'true',SOLAPI_GUEST_SEND_ENABLED:'true',ONEBIZ_GUEST_ALIMTALK_PUBLIC_ENABLED:'true',
   SOLAPI_API_KEY:'test',SOLAPI_API_SECRET:'test',SOLAPI_PFID:'approved_channel',SOLAPI_TEMPLATE_STATEMENT:'STATEMENT',
   SOLAPI_TEMPLATE_RECEIPT:'RECEIPT',DOCUMENT_TRACKING_POLL_ENABLED:'false'};
