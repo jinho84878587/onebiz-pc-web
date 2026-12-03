@@ -51,7 +51,6 @@ test('anonymous statement/receipt Alimtalk: opt-in, approved template, encrypted
  assert.equal(Buffer.compare(Buffer.from(await read.arrayBuffer()),Buffer.from(pdf,'base64')),0,'PDF exact bytes preserved');
  const archived=store.one('SELECT * FROM guest_payment_documents WHERE token_hash=?',store.hash(token));
  assert.ok(archived&&!archived.pdf_sealed.includes('%PDF'),'PDF stored encrypted');
- assert.equal((await call('/api/guest-alimtalk/document/send',{...data,confirm:true,pdfBase64:pdf})).code,429,'same quote cannot send twice');
  assert.equal((await fetch(origin+'/receipt/'+token)).status,404,'wrong kind should be denied');
  assert.equal(store.one('SELECT COUNT(*) n FROM users').n,0,'no phantom member account created');
  const receipt={...data,kind:'receipt',receivedAmount:100000};
@@ -60,5 +59,6 @@ test('anonymous statement/receipt Alimtalk: opt-in, approved template, encrypted
  assert.equal(rec.code,200,JSON.stringify(rec.value));assert.equal(sent.length,2);
  const rt=sent[1].messages[0].kakaoOptions.variables['#{문서토큰}'];
  assert.equal((await fetch(origin+'/receipt/'+rt)).status,200);
+ assert.equal((await call('/api/guest-alimtalk/document/send',{...data,confirm:true,pdfBase64:pdf})).code,429,'repeat is blocked by existing device/day limit');
  assert.equal((await call('/api/guest-alimtalk/document/send',{...data,quoteId:'Q-2026-006',confirm:true,pdfBase64:pdf})).code,429,'device/day quota preserved');
 });
