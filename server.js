@@ -6,6 +6,7 @@ const provider=require('./lib/providers');
 const templateInspector=require('./lib/solapi-template-inspector');
 const websign=require('./lib/websign-bridge');
 const guestLocalSign=require('./lib/guest-local-sign');
+const guestPaymentDocuments=require('./lib/guest-payment-documents');
 const {guestAlimtalkPermission}=require('./lib/guest-alimtalk-policy');
 const signShortLinks=require('./lib/sign-short-links');
 const contractOriginals=require('./lib/contract-originals');
@@ -574,6 +575,56 @@ async function route(req,res){
     {error:outcome==='unknown'?'발송 결과를 확인하지 못했습니다. 다시 발송하지 말고 SOLAPI 내역을 확인해 주세요.':'알림톡 발송 접수 실패'+(failure.providerCode?' ('+failure.providerCode+')':'')+' · '+failure.providerError})});
   }catch(e){paymentDocuments.finish(store,reservation,started?'unknown':'failed');throw e;}
  }
+ // Anonymous quote-based transaction statement/receipt using the original Android PDF.
+ if((p==='/api/guest-alimtalk/document/preview'||p==='/api/guest-alimtalk/document/send')&&m==='POST'){
+  check(req.headers['x-onebiz-client']==='android',403,'원비즈 앱에서 요청해 주세요.');
+  writeGuard(req);
+  const secret=String(req.headers['x-onebiz-guest-sign-key']||'');
+  check(/^[A-Za-z0-9_-]{43}$/.test(secret),401,'기기 문서 인증정보를 확인해 주세요.');
+  const guestId=hash('onebiz-guest-sign-v1:'+secret),sending=p.endsWith('/send');
+  limit(req,'guest-document-ip:'+ip(req),sending?12:80,3600000);
+  limit(req,'guest-document-device:'+guestId,sending?12:80,3600000);
+  const input=await body(req),info=guestPaymentDocuments.meta(input);
+  const {enabled,reason}=guestAlimtalkPermission(env,info.recipient);
+  if(!sending&&!enabled)return json(res,200,{ok:true,dryRun:true,sendEnabled:false,maskedTo:phoneMask(info.recipient),reason});
+  check(enabled,503,reason);
+  const envKey=info.kind==='statement'?'SOLAPI_TEMPLATE_STATEMENT':'SOLAPI_TEMPLATE_RECEIPT';
+  check(!alimtalkPausedTemplateKeys.has(envKey)&&env[envKey],503,'문서 알림톡 승인 템플릿을 확인해 주세요.');
+  const templates=await templateInspector.sendable(alimtalkAuth);
+  const approved=templates.find(t=>t.templateId===env[envKey]);
+  check(approved,503,'승인된 문서 알림톡 템플릿이 없습니다.');
+  const messageInfo={...info,templateId:env[envKey],phoneMask:phoneMask(info.recipient)};
+  memberDocumentMessage(messageInfo,approved,'A'.repeat(43));
+  if(!sending)return json(res,200,{ok:true,dryRun:true,sendEnabled:true,maskedTo:phoneMask(info.recipient),amount:info.amount,templateReady:true});
+  check(input.confirm===true,400,'요금이 발생할 수 있는 알림톡 발송에 동의해 주세요.');
+  const pdf=guestPaymentDocuments.pdfBytes(input.pdfBase64);
+  limit(req,'guest-alimtalk-global',Math.min(10,Math.max(1,Number(env.ONEBIZ_GUEST_ALIMTALK_DAILY_LIMIT)||5)),86400000);
+  limit(req,'guest-alimtalk-device-day:'+guestId,2,86400000);
+  limit(req,'guest-alimtalk-recipient-day:'+hash(info.recipient),2,86400000);
+  const actor='guest:'+guestId,ref=info.kind+':quote:'+info.quoteId,logKind='guest'+(info.kind==='receipt'?'Receipt':'Statement');
+  const previous=one('SELECT created FROM alimtalk_logs WHERE actor=? AND kind=? AND target_ref=? AND status IN (?,?) ORDER BY created DESC LIMIT 1',actor,logKind,ref,'accepted','unknown');
+  check(!previous||Date.now()-previous.created>=86400000,429,'같은 문서의 알림톡은 하루 뒤 다시 보낼 수 있습니다.');
+  const reservation=paymentDocuments.reserve(store,actor,logKind,ref);
+  const token=random(),tokenHash=hash(token);
+  let started=false;
+  try{
+   // Encrypted immutable PDF: no unencrypted client/customer document records.
+   guestPaymentDocuments.save(store,guestId,info,pdf.toString('base64'),token);
+   const msg=memberDocumentMessage(messageInfo,approved,token);
+   started=true;
+   let result;
+   try{result=await sendAlimtalk(msg);}
+   catch(e){result={ok:false,status:e.status||0,result:{error:e.status?e.message:'SOLAPI 접수 결과를 확인하지 못했습니다.'}};}
+   const outcome=paymentDocuments.outcome(result);
+   if(outcome==='failed')run('DELETE FROM guest_payment_documents WHERE token_hash=?',tokenHash);
+   const requestId=alimtalkResultLog(actor,logKind,ref,{...msg,phoneMask:phoneMask(info.recipient)},result,outcome);
+   paymentDocuments.finish(store,reservation,outcome);
+   const failure=templateInspector.failureSummary(result);
+   return json(res,result.ok?200:502,{ok:result.ok,accepted:result.ok,status:outcome,requestId,
+    ...(result.ok?{notice:'알림톡 발송 요청 접수. 실제 도착 여부는 SOLAPI 발송내역에서 확인해 주세요.'}:
+     {error:outcome==='unknown'?'발송 결과를 확인하지 못했습니다. 다시 발송하지 말고 SOLAPI 내역을 확인해 주세요.':'알림톡 발송 접수 실패'+(failure.providerCode?' ('+failure.providerCode+')':'')+' · '+failure.providerError})});
+  }catch(e){paymentDocuments.finish(store,reservation,started?'unknown':'failed');throw e;}
+ }
  if(p==='/api/auth/phone/request'&&m==='POST'){
   writeGuard(req);limit(req,'sms-ip:'+ip(req),20,3600000);const b=await body(req),number=phone(b.phone),c=consent(b);
   let link=null;if(b.link===true){const s=getSession(req);writeGuard(req,s);check(Date.now()-s.created<600000,403,'로그인 후 10분 이내에 계정을 연결해 주세요.');link=s.actor;}
@@ -1078,6 +1129,18 @@ async function route(req,res){
  }
  if(p==='/api/admin/settings'&&m==='GET'){mustAdmin(req);return json(res,200,{mode,phone:local?'demo':env.NCP_SERVICE_ID?'configured':'not_configured',oauth:Object.fromEntries(['kakao','naver','google'].map(k=>[k,provider.configured(env,k)])),dataStorage:'encrypted SQLite / single instance',nativeSync:'automatic / account based',push:'not_connected',billing:'not_connected',subscription:{schemaReady:true,featureGateReady:true,defaultPlan:'free',plans:['free','pro'],googlePlayBillingConnected:false,adsConnected:false},legal:env.POLICIES_APPROVED==='true'?'approved_by_operator':'draft'});}
  // Old shared-key and fixed PIN APIs are deliberately unavailable.
+ // Serve the archived PDF at the existing approved SOLAPI statement/receipt button URL.
+ const guestDocMatch=p.match(/^\/(statement|receipt)\/([A-Za-z0-9_-]{43})$/);
+ if(guestDocMatch){
+  const pdf=guestPaymentDocuments.fetch(store,guestDocMatch[2],guestDocMatch[1]);
+  if(pdf){
+   res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="ONEBIZ-'+guestDocMatch[1]+'.pdf"',
+    'Content-Length':pdf.length,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+    'X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
+   if(m==='HEAD')return res.end();
+   return res.end(pdf);
+  }
+ }
  if(p.startsWith('/api/')||p.startsWith('/auth/'))throw new HttpError(404,'지원하지 않는 경로입니다.');
  if(m!=='GET'&&m!=='HEAD')throw new HttpError(405,'지원하지 않는 요청입니다.');
  const pages={'/':'index.html','/connect':'index.html','/postcode':'postcode.html','/workspace':'workspace.html','/document-center':'workspace.html','/admin':'admin.html','/legal/terms':'terms.html','/legal/privacy':'privacy.html'};const publicQuotePage=/^\/quote\/[A-Za-z0-9_-]{43}$/.test(p)?'quote.html':null,publicContractPage=/^\/contract\/[A-Za-z0-9_-]{43}$/.test(p)?'contract.html':null,publicStatementPage=/^\/statement\/[A-Za-z0-9_-]{43}$/.test(p)?'statement.html':null,publicReceiptPage=/^\/receipt\/[A-Za-z0-9_-]{43}$/.test(p)?'receipt.html':null,publicSignPage=/^\/s\/[A-Za-z0-9_-]{43}$/.test(p)?'document-access.html':null;const file=path.resolve(__dirname,'public',publicSignPage||publicReceiptPage||publicStatementPage||publicContractPage||publicQuotePage||pages[p]||p.slice(1));
@@ -1100,7 +1163,7 @@ const server=http.createServer((req,res)=>{
  });
 });
 server.requestTimeout=20000;server.headersTimeout=10000;
-const cleanup=setInterval(()=>{const now=Date.now();for(const table of ['sessions','otp','rates','oauth','devices','quote_links','contract_links','statement_links','receipt_links','quote_document_links','payment_document_archives','sign_redirect_links','signed_contract_links','document_open_challenges'])run(`DELETE FROM ${table} WHERE expires<?`,now-3600000);run('DELETE FROM document_open_visitors WHERE last_at<?',now-30*86400000);},600000);cleanup.unref();
+const cleanup=setInterval(()=>{const now=Date.now();for(const table of ['sessions','otp','rates','oauth','devices','quote_links','contract_links','statement_links','receipt_links','quote_document_links','payment_document_archives','sign_redirect_links','signed_contract_links','document_open_challenges','guest_payment_documents'])run(`DELETE FROM ${table} WHERE expires<?`,now-3600000);run('DELETE FROM document_open_visitors WHERE last_at<?',now-30*86400000);},600000);cleanup.unref();
 // This worker only reads provider status. It never submits messages or creates
 // a new signing request, and is off in demo/test processes.
 const documentPoller=!local&&env.DOCUMENT_TRACKING_POLL_ENABLED!=='false'?setInterval(()=>{documentTracking.backfill(100);refreshDocumentTracking().catch(()=>{});},60000):null;
